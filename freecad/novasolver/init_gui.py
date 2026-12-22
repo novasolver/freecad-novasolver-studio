@@ -4,11 +4,12 @@
 #
 from pathlib import Path
 import FreeCADGui
+from PySide.QtCore import QCoreApplication
 
 
 class NovaSolverStudioWorkbench(FreeCADGui.Workbench):
-    MenuText = "NovaSolver Studio"
-    ToolTip = "Analyse the part and run Genesis in NovaSolver Studio (free, local)"
+    MenuText = QCoreApplication.translate("NSS", "NovaSolver Studio")
+    ToolTip = QCoreApplication.translate("NSS", "Analyse the part and run Genesis in NovaSolver Studio (free, local)")
 
     Icon = str(Path(__file__).resolve().parents[2] / "Resources/icons/NovaSolverStudio.svg")
 

@@ -3,6 +3,7 @@
 into the document. Studio's case id and the sent file's hash are kept in the document's Meta, so the result is
 found again after FreeCAD or Studio restart."""
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import FreeCAD
@@ -38,9 +39,10 @@ TEXT = {
                   "zh": "案例 {cid} 还没有 Genesis 结果。请先在 Studio 中运行 Genesis，再导入。"},
     "pick": {"en": "Studio cases with a Genesis result:", "ja": "Genesis の結果があるケース：", "zh": "有 Genesis 结果的案例："},
     "inserted": {"en": "Inserted {label} ({kind}).", "ja": "{label} を挿入しました（{kind}）。", "zh": "已插入 {label}（{kind}）。"},
-    "stale": {"en": "The case was changed after this Genesis run; the shape belongs to the earlier settings.",
-              "ja": "この Genesis の実行後にケースが変更されています。形は変更前の設定のものです。",
-              "zh": "此次 Genesis 运行后案例已被修改；该形状对应修改前的设置。"},
+    "wait": {"en": "Contacting local Studio…", "ja": "ローカルの Studio と通信中…", "zh": "正在连接本机 Studio…"},
+    "stale": {"en": "The case was changed after this Genesis run; the shape belongs to the earlier settings. Nothing was imported.",
+              "ja": "この Genesis の実行後にケースが変更されています。変更前の形状のため、何も取り込んでいません。",
+              "zh": "未导入任何形状。此次 Genesis 运行后案例已被修改；该形状对应修改前的设置。"},
     "verify": {"en": "Check the shape with an analysis before you use it.", "ja": "使う前に解析で確かめてください。",
                "zh": "使用前请通过分析进行确认。"},
 }
@@ -56,7 +58,51 @@ def lang():
 
 
 def tr(key, **kw):
-    return TEXT[key][lang()].format(**kw)
+    from PySide.QtCore import QCoreApplication
+    original = TEXT[key]["en"]
+    translated = QCoreApplication.translate("NSS", original)
+    return (TEXT[key][lang()] if translated == original else translated).format(**kw)
+
+
+def _transfer(fn, *args):
+    """Keep all CAD and Qt work on the GUI thread. Only loopback I/O goes to the worker."""
+    from PySide import QtCore, QtWidgets
+
+    class Wait(QtWidgets.QDialog):
+        def reject(self):
+            if task.done():
+                super().reject()
+
+    dialog = Wait(FreeCADGui.getMainWindow())
+    dialog.setWindowTitle("NovaSolver Studio")
+    layout = QtWidgets.QVBoxLayout(dialog)
+    layout.addWidget(QtWidgets.QLabel(tr("wait")))
+    bar = QtWidgets.QProgressBar(dialog)
+    bar.setRange(0, 0)
+    layout.addWidget(bar)
+    timer = QtCore.QTimer(dialog)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(fn, *args)
+            timer.timeout.connect(lambda: dialog.accept() if task.done() else None)
+            timer.start(50)
+            dialog.exec()
+            return task.result()
+    finally:
+        timer.stop()
+        dialog.deleteLater()
+
+
+def _lookup(port, meta, language):
+    found = L.find_cases(port, meta.get(META_SHA), meta.get(META_FILE), meta.get(META_CASE))
+    if found:
+        for case in found:
+            result = L.genesis(port, case["case_id"], language)
+            if result:
+                return found, (case, result), []
+        return found, None, []
+    choices = [c for c in L.list_cases(port)[:40] if L.genesis(port, c["case_id"], language)]
+    return [], None, choices
 
 
 def report(msg, error=False):
@@ -78,9 +124,9 @@ def _meta(doc):
 
 def _set_meta(doc, **kw):
     try:
-        doc.Meta = {**_meta(doc), **{k: v for k, v in kw.items() if v}}
-    except Exception:                       # an old FreeCAD without Meta: the hash and file name still find it
-        pass
+        doc.Meta = {**dict(doc.Meta), **{k: v for k, v in kw.items() if v}}
+    except Exception:
+        FreeCAD.Console.PrintWarning("NovaSolver Studio: document link could not be saved.\n")
 
 
 class SendToStudio:
@@ -105,14 +151,20 @@ class SendToStudio:
                 step = Path(folder) / "part.step"
                 Import.export(objs, str(step))
                 digest = L.sha256(step)
-                cid = L.send(step, "structural", lang())
+                cid = _transfer(L.send, step, "structural", lang())
         except L.StudioNotRunning:
             report(tr("not_running"), error=True)
             return
         except Exception as e:
             report(str(e), error=True)
             return
-        _set_meta(doc, **{META_CASE: cid, META_SHA: digest})
+        doc.openTransaction("Link NovaSolver Studio case")
+        try:
+            _set_meta(doc, **{META_CASE: cid, META_SHA: digest})
+            doc.commitTransaction()
+        except Exception:
+            doc.abortTransaction()
+            raise
         report(tr("opened", cid=cid))
 
 
@@ -156,26 +208,24 @@ class ImportGenesis:
     def Activated(self):
         doc = FreeCAD.ActiveDocument
         try:
-            port = L.need_port()
+            port = _transfer(L.need_port)
         except Exception:
             report(tr("not_running"), error=True)
             return
         meta = _meta(doc)
         try:
-            found = L.find_cases(port, meta.get(META_SHA), meta.get(META_FILE), meta.get(META_CASE))
-            hit = next(((c, r) for c in found if (r := L.genesis(port, c["case_id"], lang()))), None)
+            found, hit, withres = _transfer(_lookup, port, meta, lang())
             if hit is None and found:
                 report(tr("no_result", cid=found[0]["case_id"]), error=True)
                 return
             if hit is None:                             # nothing sent from this document: offer the cases with a result
-                withres = [c for c in L.list_cases(port)[:40] if L.genesis(port, c["case_id"], lang())]
                 if not withres:
                     report(tr("no_case"), error=True)
                     return
                 c = _choose(withres)
                 if c is None:
                     return
-                hit = (c, L.genesis(port, c["case_id"], lang()))
+                hit = (c, _transfer(L.genesis, port, c["case_id"], lang()))
             case, res = hit
             if case["case_id"] != res["case_id"]:
                 raise ValueError("Studio returned another case")
@@ -186,11 +236,13 @@ class ImportGenesis:
             label = f"Genesis_{res['run_id']}"
             with tempfile.TemporaryDirectory(prefix="novasolver-") as folder:
                 file = "result.step" if kind == "step" else "result.stl"
-                path = L.download(port, url, Path(folder) / file)
+                path = _transfer(L.download, port, url, Path(folder) / file)
                 doc.openTransaction("Import Genesis result")
                 try:
                     if not _insert(doc, path, kind, label):
                         raise ValueError("Empty geometry")
+                    if found:
+                        _set_meta(doc, **{META_CASE: case["case_id"]})
                     doc.commitTransaction()
                 except Exception:
                     doc.abortTransaction()
@@ -198,8 +250,6 @@ class ImportGenesis:
         except Exception as e:
             report(str(e), error=True)
             return
-        if found:
-            _set_meta(doc, **{META_CASE: case["case_id"]})
         lines = [tr("inserted", label=label, kind="STEP" if kind == "step" else "mesh")]
         lines += [f"{c['label']}: {c['value']} {c['unit']}" for c in res.get("cards", [])]
         lines += [w["message"] for w in res.get("warnings", [])]

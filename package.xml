@@ -3,7 +3,8 @@
   <name>NovaSolver Studio</name>
   <description>Send selected parts as STEP files to a running local NovaSolver Studio instance and import Genesis topology optimization results as STEP or mesh objects. Requires NovaSolver Studio 0.8.0 or later, installed separately.</description>
   <version>0.2.0</version>
-  <date>2026-12-19</date>
+  <date>2026-12-23</date>
+  <author>NovaSolver</author>
   <maintainer email="info@novasolver.jp">NovaSolver</maintainer>
   <license file="LICENSE.txt">GPL-3.0-or-later</license>
   <url type="website">https://novasolver.jp/studio/</url>
@@ -14,8 +15,7 @@
     <workbench>
       <classname>NovaSolverStudioWorkbench</classname>
       <subdirectory>freecad/novasolver</subdirectory>
-      <icon>Resources/icons/NovaSolverStudio.svg</icon>
-      <freecadmin>1.0.0</freecadmin>
+      <freecadmin>26.3.0</freecadmin>
       <tag>FEM</tag>
       <tag>topology optimization</tag>
     </workbench>

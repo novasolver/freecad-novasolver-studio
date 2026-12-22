@@ -4,9 +4,11 @@ Send selected shapes to **NovaSolver Studio** as STEP and bring a Genesis topolo
 
 ## Requirements
 
-- FreeCAD 1.0 or later. The review build was exercised on Windows with FreeCAD 26.3 and Studio 0.8.0. Other systems and earlier FreeCAD releases still need testing.
+- FreeCAD 26.3.0 or later. The review build was exercised on Windows with FreeCAD 26.3 and Studio 0.8.0. Other systems and earlier FreeCAD releases still need testing.
 - [NovaSolver Studio](https://github.com/novasolver/novasolver-studio/releases) 0.8.0 or later on the same computer. Start the desktop application before sending parts or requesting results.
 - No Python packages to install. This workbench uses FreeCAD's Python and Qt bindings.
+
+Local transfers show a modal progress window. FreeCAD can repaint during requests. Wait for completion or timeout before editing the document. A transfer in progress cannot be cancelled. Stale results are never imported.
 
 ## Install for review
 
